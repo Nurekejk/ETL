@@ -1,0 +1,66 @@
+version: "3.9"
+
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:23.3-alpine
+    container_name: clickhouse
+    ports:
+      - "8123:8123"   # HTTP интерфейс
+      - "9000:9000"   # TCP интерфейс
+    environment:
+      - CLICKHOUSE_DB=default
+      - CLICKHOUSE_USER=default
+      - CLICKHOUSE_PASSWORD=
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - ./data:/var/lib/clickhouse/user_files   # <— главное добавление
+    networks:
+      - etl_net
+
+  postgres:
+    image: postgres:15-alpine
+    container_name: airflow_postgres
+    environment:
+      - POSTGRES_USER=airflow
+      - POSTGRES_PASSWORD=airflow
+      - POSTGRES_DB=airflow
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - etl_net
+
+  airflow:
+    image: apache/airflow:2.10.2-python3.11
+    container_name: airflow
+    depends_on:
+      - postgres
+      - clickhouse
+    env_file:
+      - .env
+    environment:
+      - _PIP_ADDITIONAL_REQUIREMENTS=clickhouse-driver
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:airflow@postgres:5432/airflow
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+      - ./airflow/plugins:/opt/airflow/plugins
+      - ./data:/opt/airflow/data
+      - ./sql:/opt/airflow/sql
+    ports:
+      - "8080:8080"
+    command: >
+      bash -c "
+      airflow db init &&
+      airflow users create --username admin --firstname Air --lastname Flow --role Admin --email admin@example.com --password admin || true &&
+      airflow webserver & 
+      airflow scheduler
+      "
+    networks:
+      - etl_net
+
+volumes:
+  clickhouse_data:
+  postgres_data:
+
+networks:
+  etl_net:
+    driver: bridge
